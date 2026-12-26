@@ -168,6 +168,33 @@ describe('MCP server (/mcp)', () => {
     expect(res.headers.get('access-control-allow-origin')).toBe('*')
   })
 
+  // A client that sends GET with Accept: text/event-stream is asking to listen for server messages.
+  // The transport says a server without such a stream MUST answer 405. Answering 200 with JSON made
+  // clients treat the closed response as a stream that ended and reconnect about once a second:
+  // 22,000–65,000 requests a day from one editor (December 2026).
+  it('answers 405 to a client that asks to listen, as the streamable HTTP transport requires', async () => {
+    for (const accept of ['text/event-stream', 'application/json, text/event-stream']) {
+      const res = await req('/mcp', { headers: { Accept: accept } })
+      expect(res.status, accept).toBe(405)
+      expect(res.headers.get('allow'), accept).toBe('POST, OPTIONS')
+      expect(res.headers.get('content-type') ?? '', accept).not.toContain('text/event-stream')
+      expect(res.headers.get('access-control-allow-origin'), accept).toBe('*')
+      expect(res.headers.get('cache-control'), accept).toBe('no-store')
+      const body = (await res.json()) as { jsonrpc: string; error: { code: number; message: string }; id: null }
+      expect(body.jsonrpc).toBe('2.0')
+      expect(body.id).toBeNull()
+      expect(body.error.message).toMatch(/not offered/i)
+    }
+  })
+
+  it('still shows the discovery JSON to a browser or a plain GET', async () => {
+    for (const accept of ['text/html,application/xhtml+xml,*/*;q=0.8', '*/*', 'application/json']) {
+      const res = await req('/mcp', { headers: { Accept: accept } })
+      expect(res.status, accept).toBe(200)
+      expect(((await res.json()) as { tools: string[] }).tools, accept).toHaveLength(6)
+    }
+  })
+
   it('never caches the POST RPC endpoint and sets CORS', async () => {
     const res = await rpc('ping')
     expect(res.headers.get('cache-control')).toBe('no-store')

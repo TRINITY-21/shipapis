@@ -34,6 +34,16 @@
     "crons": ["*/15 * * * *", "0 */6 * * *"]
   },
   // Local dev works as-is (miniflare keys off the name). Remote D1 created 2026-07-08 (region EEUR).
+  // The published catalog snapshot (src/data/catalog.ts). The cron writes the D1 catalog rows here
+  // as one value after each job; requests build the catalog from it and no longer scan D1. Created
+  // 2026-12-26, when per-request reads of the `apis` table used up the free 5M D1 rows a day.
+  // Free tier: 100,000 reads and 1,000 writes a day; this uses about 100 writes.
+  "kv_namespaces": [
+    {
+      "binding": "CATALOG_KV",
+      "id": "82ddd3b064294c499d7f34173a8dc7b8"
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
