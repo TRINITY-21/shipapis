@@ -1,5 +1,6 @@
 import type { Hono } from 'hono'
 import { categoryBySlug } from '../data/seed'
+import { joinSampleUrl } from '../lib/sample-url'
 import { sendSubmissionReceived } from '../lib/submission-email'
 import type { Env } from '../workers/env'
 
@@ -76,11 +77,12 @@ export function registerSubmit(app: Hono<{ Bindings: Env }>) {
 
     if (!c.env.DB) return c.json({ ok: false, error: 'Submissions are temporarily unavailable.' }, 503)
 
-    const endpointUrl = `${baseUrl.replace(/\/+$/, '')}${sampleEndpoint.startsWith('/') ? '' : '/'}${sampleEndpoint}`
+    const joined = joinSampleUrl(baseUrl, sampleEndpoint)
+    const endpointUrl = joined.url
     const validation = JSON.stringify({
       category: categoryBySlug.has(category) ? category : `?${category}`,
       base_url: baseUrl,
-      sample_endpoint: sampleEndpoint,
+      sample_endpoint: joined.path,
       notes: notes || undefined,
       browser_probe: browserProbe || undefined,
       source: 'web-form',
