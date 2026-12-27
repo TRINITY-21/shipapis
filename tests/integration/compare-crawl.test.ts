@@ -71,3 +71,50 @@ describe('sitemap.xml on live data', () => {
     expect((await live.get(`/compare/${[TOP[0], ELEVENTH].sort().join('/')}`)).status).toBe(200)
   })
 })
+
+/** robots.txt as records: the user-agents a record names, and its rules. */
+function robotsRecords(text: string) {
+  return text
+    .split(/\n\s*\n/)
+    .map((block) => block.split('\n').filter((l) => l.trim() && !l.startsWith('#')))
+    .map((lines) => ({
+      agents: lines.filter((l) => /^user-agent:/i.test(l)).map((l) => l.split(':')[1].trim()),
+      rules: lines.filter((l) => /^(allow|disallow):/i.test(l)).map((l) => l.replace(/\s+/g, ' ').trim()),
+    }))
+    .filter((r) => r.agents.length)
+}
+
+describe('robots.txt', () => {
+  const records = async () => robotsRecords((await liveApp().text('/robots.txt')).text)
+  const recordFor = async (agent: string) => (await records()).find((r) => r.agents.includes(agent))
+
+  it('asks AI crawlers to leave compare pages alone, and still welcomes them everywhere else', async () => {
+    for (const bot of ['GPTBot', 'OAI-SearchBot', 'ClaudeBot', 'PerplexityBot', 'Google-Extended', 'CCBot', 'ShapBot']) {
+      const r = await recordFor(bot)
+      expect(r, bot).toBeTruthy()
+      expect(r!.rules, bot).toContain('Allow: /')
+      expect(r!.rules, bot).toContain('Disallow: /compare/')
+    }
+  })
+
+  it('asks SEO-tool crawlers to leave compare pages alone, with the same private paths as everyone', async () => {
+    for (const bot of ['AhrefsBot', 'SemrushBot', 'MJ12bot', 'DotBot']) {
+      const r = await recordFor(bot)
+      expect(r, bot).toBeTruthy()
+      for (const rule of ['Disallow: /compare/', 'Disallow: /og-card/', 'Disallow: /admin']) expect(r!.rules, `${bot} ${rule}`).toContain(rule)
+    }
+  })
+
+  it('lets every other robot, search engines among them, read compare pages', async () => {
+    const all = await recordFor('*')
+    expect(all!.rules).toContain('Allow: /')
+    expect(all!.rules).not.toContain('Disallow: /compare/')
+    // A search engine with no record of its own falls under *.
+    for (const bot of ['Googlebot', 'Bingbot']) expect(await recordFor(bot), bot).toBeUndefined()
+  })
+
+  it('names each robot once', async () => {
+    const agents = (await records()).flatMap((r) => r.agents)
+    expect(new Set(agents).size).toBe(agents.length)
+  })
+})

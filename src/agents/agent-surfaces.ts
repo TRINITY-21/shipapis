@@ -427,6 +427,9 @@ Disallow: /admin
 
 # AI answer engines, assistants and training crawlers — retrieval and training both welcome.
 # (One ruleset shared across the user-agents below; some AI bots only read their own record.)
+# /compare/ is the one exception: any two APIs make a compare page, tens of thousands of them, and
+# each is built on request. Everything a compare page says is on the two API pages and in
+# /data/index.json — read those instead.
 User-agent: GPTBot
 User-agent: OAI-SearchBot
 User-agent: ChatGPT-User
@@ -442,8 +445,26 @@ User-agent: Meta-ExternalAgent
 User-agent: cohere-ai
 User-agent: DuckAssistBot
 User-agent: CCBot
+User-agent: ShapBot
 Allow: /
 Disallow: /og-card/
+Disallow: /compare/
+
+# SEO-tool crawlers: welcome too, apart from the compare pages (same reason).
+User-agent: AhrefsBot
+User-agent: AhrefsSiteAudit
+User-agent: SemrushBot
+User-agent: SiteAuditBot
+User-agent: MJ12bot
+User-agent: DotBot
+User-agent: BLEXBot
+User-agent: DataForSeoBot
+User-agent: serpstatbot
+User-agent: Barkrowler
+Allow: /
+Disallow: /og-card/
+Disallow: /admin
+Disallow: /compare/
 
 Sitemap: ${SITE}/sitemap.xml
 `,
