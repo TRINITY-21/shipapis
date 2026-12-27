@@ -26,6 +26,12 @@
   "observability": {
     "enabled": true
   },
+  // Cloudflare's cache in front of the Worker (needs Wrangler 4.69+). A stored answer is served
+  // without running the Worker, and when a refresh fails (the free plan cuts a request off after
+  // 10 ms of CPU) the last good copy is served instead of Error 1102. What is stored and for how
+  // long is decided by the Cache-Control each answer carries: see the cache middleware in
+  // src/app.ts. A new deploy starts with an empty cache. Cached answers still count as requests.
+  "cache": { "enabled": true },
   // Cron #1: 15-min sweep heartbeat (BATCH=45); each endpoint re-checked at most every 12h (COOLDOWN_MIN).
   // Cron #2: rollup + retention + health/lifecycle recompute every 6h (00/06/12/18 UTC). runRollup is
   // idempotent (rolls up the last 2 UTC days with REPLACE), so today's uptime bar stays ≤6h fresh

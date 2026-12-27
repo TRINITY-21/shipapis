@@ -35,8 +35,10 @@ export async function machineHeaders(c: Context, next: Next) {
   await next()
   c.res.headers.set('Access-Control-Allow-Origin', '*')
   if (!c.res.headers.has('Cache-Control')) {
-    // /mcp is a POST RPC — never cache it; everything else is fine to hold briefly.
-    c.res.headers.set('Cache-Control', c.req.path === '/mcp' ? 'no-store' : 'public, max-age=300')
+    // /mcp is a POST RPC — never cache it; everything else is fine to hold briefly. A failure is
+    // never held: with a cacheable header Cloudflare's cache would keep serving the 500 for the
+    // five minutes, where without one it serves the last good copy.
+    c.res.headers.set('Cache-Control', c.req.path === '/mcp' || c.res.status >= 500 ? 'no-store' : 'public, max-age=300')
   }
 }
 
