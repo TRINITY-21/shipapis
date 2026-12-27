@@ -16,6 +16,14 @@ import { registerSubscribe } from './routes/subscribe'
 import type { Env } from './workers/env'
 import { shouldEmitAnalytics, withRequestConfig } from './workers/request-config'
 
+/* Paths no route here serves and only vulnerability scanners ask for. Kept narrow on purpose: a
+   mistyped page address must still get the HTML error page. */
+const NOISE_FILE = /\.(?:php\d?|phtml|aspx?|jspx?|cgi|env|ini|conf|sql|bak|old|orig|swp|zip|tar|t?gz|rar|7z|ya?ml|log|sh|exe|dll|pem|key)$/i
+const NOISE_START = /^\/(?:wp-|wordpress|cgi-bin\/|phpmyadmin|vendor\/)/i
+/** A path segment that starts with a dot (/.env, /.git/config), other than /.well-known/. */
+const DOT_SEGMENT = /\/\.(?!well-known(?:\/|$))/
+export const isNoisePath = (path: string) => NOISE_FILE.test(path) || NOISE_START.test(path) || DOT_SEGMENT.test(path)
+
 export function createApp() {
   const app = new Hono<{ Bindings: Env }>()
 
@@ -59,6 +67,20 @@ export function createApp() {
   })
 
   app.use(trimTrailingSlash())
+
+  /* Two kinds of request are answered HERE, before the catalog is loaded for the request (the
+     middleware below). Loading it costs a KV read and, in a cold isolate, tens of milliseconds of CPU
+     — on the free plan, more than a whole request is allowed.
+       • /icons/:host proxies a favicon and never looks at the catalog (about 3,000 requests a day).
+       • Scanner noise (/wp-login.php, /.env, /.git/config …): nothing here serves such a path, so it
+         gets a few bytes instead of the catalog and the full HTML error page. Registered after the
+         icons, because a host name may end in what looks like a file type (.sh and .zip are domains). */
+  registerIcons(app)
+  app.use('*', async (c, next) => {
+    if (isNoisePath(c.req.path)) return c.text('not found', 404)
+    await next()
+  })
+
   app.use('*', async (c, next) => {
     // Analytics: prod host only, and never in `wrangler dev` (LOCAL_DEV in .dev.vars).
     const analytics = shouldEmitAnalytics(new URL(c.req.url).hostname, c.env.LOCAL_DEV === '1')
@@ -85,7 +107,6 @@ export function createApp() {
 
   registerApiV1(app)
   app.route('/', agentSurfaces)
-  registerIcons(app)
   registerSubmit(app)
   registerSubscribe(app)
   registerIndexNow(app)
