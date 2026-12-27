@@ -49,9 +49,28 @@ const todayAnchor = () => {
   return Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate())
 }
 
+/* The day under an uptime bar ("Dec 27"). The home and browse pages draw 90 bars for every API —
+   about 95,000 bars a page — and formatting each one's date from scratch (toLocaleDateString builds
+   a formatter on every call) was three quarters of those pages' CPU, about a second a page. There
+   are only 90 different days, so each label is made once per UTC day and reused. A cache of derived
+   text keyed by the calendar day, not request state, so keeping it at module level is safe. */
+let dayFormat: Intl.DateTimeFormat | undefined
+let labelsFor = NaN
+let labels = new Map<number, string>()
+
 export function dayLabel(idx: number): string {
-  const d = new Date(todayAnchor() - (89 - idx) * 86400000)
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const anchor = todayAnchor()
+  if (anchor !== labelsFor) {
+    labelsFor = anchor
+    labels = new Map()
+  }
+  let label = labels.get(idx)
+  if (label === undefined) {
+    dayFormat ??= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+    label = dayFormat.format(new Date(anchor - (89 - idx) * 86400000))
+    labels.set(idx, label)
+  }
+  return label
 }
 
 export const fmtAdded = (iso: string) =>

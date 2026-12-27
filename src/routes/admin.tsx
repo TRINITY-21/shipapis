@@ -18,7 +18,7 @@ import {
     setSubmissionStatus,
     subscriberStats,
 } from '../data/admin-queries'
-import { catalogCounts, invalidateCatalogMemo } from '../data/catalog'
+import { catalogCounts, invalidateCatalogMemo, publishCatalogSnapshot } from '../data/catalog'
 import { categoryBySlug } from '../data/seed'
 import { clearCookie, issueSession, sessionCookie, timingSafeEqual } from '../lib/admin-session'
 import { sendSubmissionApproved } from '../lib/submission-email'
@@ -216,6 +216,8 @@ export function registerAdmin(app: Hono<{ Bindings: Env }>) {
     await audit(c.env.DB, 'approve', res.slug, `submission #${id} → /api/${res.slug}`, ip)
 
     // The new API must be visible immediately — the operator's next click is "View live".
+    // Republish the snapshot first (requests build the catalog from it), then drop this isolate's copy.
+    await publishCatalogSnapshot(c.env)
     invalidateCatalogMemo()
 
     // Tell the submitter it's live, if they left an address. Best-effort: the API is already

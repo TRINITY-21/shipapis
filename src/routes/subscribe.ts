@@ -80,6 +80,8 @@ export function registerSubscribe(app: Hono<{ Bindings: Env }>) {
 
   app.get('/unsubscribe', async (c) => {
     const { ok } = await unsubscribe(c)
+    // Opening the link is what unsubscribes: it must reach the Worker every time, never a stored copy.
+    c.header('Cache-Control', 'no-store')
     return c.html(unsubPage(ok ? 'ok' : 'bad'), ok ? 200 : 400)
   })
   app.post('/unsubscribe', async (c) => {

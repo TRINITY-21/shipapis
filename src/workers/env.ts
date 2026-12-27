@@ -1,6 +1,10 @@
 /** Cloudflare Worker bindings — extend here when new resources are added. */
 export interface Env {
   DB: D1Database
+  /** KV namespace that holds the published catalog snapshot (src/data/catalog.ts). Written by the cron
+   *  and by an admin approval; read by requests so they do not scan D1. Unset in tests and bare local runs,
+   *  where the catalog is read from D1 as before. */
+  CATALOG_KV?: KVNamespace
   /** Public Turnstile sitekey (wrangler.jsonc vars). Rendered into the /submit widget. */
   TURNSTILE_SITEKEY?: string
   /** Turnstile secret (encrypted secret store). When unset, submit skips verification (local/tests). */

@@ -7,6 +7,7 @@ import type { Context, Next } from 'hono'
 import { Hono } from 'hono'
 import { catAllShapeChanges, catApis, catApisInCategory, catBySlug, catDeadApis, isMonitored } from '../data/catalog'
 import { categories, categoryBySlug, type ApiEntry } from '../data/seed'
+import { buildApiIndex } from '../ui/lib/palette'
 import {
     CONTACT,
     LICENSE,
@@ -34,8 +35,10 @@ export async function machineHeaders(c: Context, next: Next) {
   await next()
   c.res.headers.set('Access-Control-Allow-Origin', '*')
   if (!c.res.headers.has('Cache-Control')) {
-    // /mcp is a POST RPC — never cache it; everything else is fine to hold briefly.
-    c.res.headers.set('Cache-Control', c.req.path === '/mcp' ? 'no-store' : 'public, max-age=300')
+    // /mcp is a POST RPC — never cache it; everything else is fine to hold briefly. A failure is
+    // never held: with a cacheable header Cloudflare's cache would keep serving the 500 for the
+    // five minutes, where without one it serves the last good copy.
+    c.res.headers.set('Cache-Control', c.req.path === '/mcp' || c.res.status >= 500 ? 'no-store' : 'public, max-age=300')
   }
 }
 
@@ -116,6 +119,12 @@ agentSurfaces.get('/data/health.json', (c) =>
   }),
 )
 
+/* The ⌘K palette's search list (public/app.js fetches it on first use). Not part of the documented
+   /data ladder: it is the site's own UI data, shaped for the palette and nothing else. */
+agentSurfaces.get('/data/search-index.json', (c) =>
+  c.body(buildApiIndex(), 200, { 'Content-Type': 'application/json; charset=utf-8' }),
+)
+
 agentSurfaces.get('/data/status.json', (c) => {
   const by: Record<string, number> = {}
   for (const a of catApis()) by[a.status] = (by[a.status] ?? 0) + 1
@@ -184,6 +193,9 @@ ${items
   .join('\n')}
 </channel></rss>`
 
+/** Dead APIs whose death has a date. */
+const datedDeaths = () => catDeadApis().filter((a): a is ApiEntry & { diedAt: string } => !!a.diedAt)
+
 agentSurfaces.get('/feed.xml', (c) => {
   const items = [
     ...catApis().map((a) => ({
@@ -192,10 +204,12 @@ agentSurfaces.get('/feed.xml', (c) => {
       date: a.addedAt,
       body: a.description,
     })),
-    ...catDeadApis().map((a) => ({
+    // A death is dated by the bundled data or by the day the checker recorded (catalog.ts). One with
+    // neither cannot be placed in a dated feed, so it is left out rather than given a made-up day.
+    ...datedDeaths().map((a) => ({
       title: `☠ Died: ${a.name}`,
       link: `${SITE}/api/${a.slug}`,
-      date: a.diedAt!,
+      date: a.diedAt,
       body: a.shapeChanges[a.shapeChanges.length - 1]?.summary ?? 'Failed all checks for 30 days.',
     })),
   ].sort((x, y) => y.date.localeCompare(x.date))
@@ -205,10 +219,10 @@ agentSurfaces.get('/feed.xml', (c) => {
 })
 
 agentSurfaces.get('/graveyard.xml', (c) => {
-  const items = catDeadApis().map((a) => ({
+  const items = datedDeaths().map((a) => ({
     title: `☠ ${a.name} — † ${a.diedAt}`,
     link: `${SITE}/api/${a.slug}`,
-    date: a.diedAt!,
+    date: a.diedAt,
     body: `${a.shapeChanges[a.shapeChanges.length - 1]?.summary ?? 'Failed all checks for 30 days.'} Archived with its final known response shape.`,
   }))
   return c.body(rss('shipapis — the API graveyard', 'Free APIs declared dead after ~30 days of failed checks. Uniquely ours.', '/graveyard', items), 200, {
@@ -413,6 +427,9 @@ Disallow: /admin
 
 # AI answer engines, assistants and training crawlers — retrieval and training both welcome.
 # (One ruleset shared across the user-agents below; some AI bots only read their own record.)
+# /compare/ is the one exception: any two APIs make a compare page, tens of thousands of them, and
+# each is built on request. Everything a compare page says is on the two API pages and in
+# /data/index.json — read those instead.
 User-agent: GPTBot
 User-agent: OAI-SearchBot
 User-agent: ChatGPT-User
@@ -428,8 +445,26 @@ User-agent: Meta-ExternalAgent
 User-agent: cohere-ai
 User-agent: DuckAssistBot
 User-agent: CCBot
+User-agent: ShapBot
 Allow: /
 Disallow: /og-card/
+Disallow: /compare/
+
+# SEO-tool crawlers: welcome too, apart from the compare pages (same reason).
+User-agent: AhrefsBot
+User-agent: AhrefsSiteAudit
+User-agent: SemrushBot
+User-agent: SiteAuditBot
+User-agent: MJ12bot
+User-agent: DotBot
+User-agent: BLEXBot
+User-agent: DataForSeoBot
+User-agent: serpstatbot
+User-agent: Barkrowler
+Allow: /
+Disallow: /og-card/
+Disallow: /admin
+Disallow: /compare/
 
 Sitemap: ${SITE}/sitemap.xml
 `,
@@ -437,6 +472,9 @@ Sitemap: ${SITE}/sitemap.xml
     { 'Content-Type': 'text/plain; charset=utf-8' },
   ),
 )
+
+/** How many of a category's best-scored APIs the sitemap pairs with each other (n·(n−1)/2 pages). */
+const COMPARE_TOP = 10
 
 agentSurfaces.get('/sitemap.xml', (c) => {
   const apiLastmod = (a: ApiEntry) => {
@@ -447,7 +485,7 @@ agentSurfaces.get('/sitemap.xml', (c) => {
   // Real, data-derived lastmod only — uniform fake stamps are apimap's tell. Global freshness = the
   // most recent change anywhere; category freshness = the newest change among its members.
   const latest = apis.map(apiLastmod).sort().at(-1)
-  const deadLatest = catDeadApis().map((a) => a.diedAt!).sort().at(-1)
+  const deadLatest = datedDeaths().map((a) => a.diedAt).sort().at(-1)
   const catLastmod = (slug: string) => catApisInCategory(slug).map(apiLastmod).sort().at(-1)
   const loc = (path: string, lastmod?: string) =>
     `<url><loc>${SITE}${path}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}</url>`
@@ -464,13 +502,22 @@ agentSurfaces.get('/sitemap.xml', (c) => {
   ]
   const staticPaths = ['/start', '/agents', '/methodology', '/submit', '/about', '/privacy', '/terms']
 
-  // Compare pages are submitted ONLY when we hold health data for BOTH APIs (and they share a
-  // category — the loop enforces that). Between two unmonitored rows the sheet is a near-empty
-  // template; shipping ~40k of those is the publicapis.io thin-page trap (MASTERPLAN §5.2). The
-  // routes stay reachable for internal "VS" links — they're just kept out of the index until they
-  // carry real signal. Slug-alphabetical matches each page's canonical, so no dup entries.
+  // Compare pages are submitted ONLY for a category's strongest APIs: the COMPARE_TOP best-scored
+  // ones we hold health data for, each against the others (45 pages a category, about 800 in all).
+  //
+  // The rule used to be "both APIs monitored, same category", written when little was monitored.
+  // Once nearly the whole catalog was, that listed 45,357 compare pages — the publicapis.io
+  // thin-page trap this was meant to avoid (MASTERPLAN §5.2) — and robots walking them were three
+  // quarters of all requests and nine in ten of those cut off for CPU on the free plan.
+  // Every other pair stays reachable from the "VS" links on API pages; it is just not submitted.
+  // Dead APIs are never paired. Slug-alphabetical matches each page's canonical, so no dup entries.
   const comparePaths = categories.flatMap((cat) => {
-    const slugs = catApisInCategory(cat.slug).filter(isMonitored).map((a) => a.slug).sort()
+    const slugs = catApisInCategory(cat.slug)
+      .filter((a) => isMonitored(a) && a.status !== 'dead')
+      .sort((a, b) => b.healthScore - a.healthScore || a.slug.localeCompare(b.slug))
+      .slice(0, COMPARE_TOP)
+      .map((a) => a.slug)
+      .sort()
     return slugs.flatMap((a, i) => slugs.slice(i + 1).map((b) => `/compare/${a}/${b}`))
   })
 

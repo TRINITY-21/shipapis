@@ -127,6 +127,8 @@ export function registerApiV1(app: Hono<{ Bindings: Env }>) {
   app.get('/api/v1/random', (c) => {
     const pool = catLiveApis().filter((a) => a.status === 'healthy' || a.status === 'new' || a.status === 'resurrected')
     const pick = pool[Math.floor(Math.random() * pool.length)]
+    // A stored answer would hand every caller the same "random" API for five minutes.
+    c.header('Cache-Control', 'no-store')
     if (!pick) return c.json({ meta: payloadMeta(), error: 'no_match' }, 404)
     return c.json({ meta: payloadMeta(), ...fullShape(pick) })
   })

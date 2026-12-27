@@ -51,7 +51,7 @@ export const SubmitPage: FC<{ siteKey?: string }> = ({ siteKey }) => (
           </label>
           <label class="sf-field">
             <span class="k">Sample endpoint · a real documented GET *</span>
-            <input name="sample_endpoint" type="text" required placeholder="/forecast?latitude=52.52" autocomplete="off" />
+            <input name="sample_endpoint" type="text" required placeholder="/forecast?latitude=52.52" autocomplete="off" title="Path only — we join it onto the base URL. A full https://… URL also works." />
           </label>
           <label class="sf-field">
             <span class="k">Docs URL *</span>

@@ -4,6 +4,8 @@
 // of it is on the public read path — these queries run for one operator, not for site traffic, so
 // they optimise for completeness over the scanned-row budget.
 
+import { joinSampleUrl } from '../lib/sample-url'
+
 export interface SubmissionRow {
   id: number
   name: string
@@ -145,8 +147,8 @@ export async function approveSubmission(
   const now = new Date().toISOString()
   const today = now.slice(0, 10)
   const base = input.baseUrl.replace(/\/+$/, '')
-  const path = input.sampleEndpoint.startsWith('/') ? input.sampleEndpoint : `/${input.sampleEndpoint}`
-  const endpointUrl = `${base}${path}`
+  const joined = joinSampleUrl(base, input.sampleEndpoint)
+  const endpointUrl = joined.url
 
   const insertApi = db
     .prepare(

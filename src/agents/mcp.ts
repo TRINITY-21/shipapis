@@ -288,8 +288,24 @@ export async function mcpPost(c: Context): Promise<Response> {
   return c.json(Array.isArray(body) ? responses : responses[0])
 }
 
-/** GET /mcp — discovery JSON for clients that probe before POSTing RPC. */
+/**
+ * GET /mcp.
+ *
+ * An MCP client sends GET with `Accept: text/event-stream` to open a stream for server-initiated
+ * messages. This server has none, and the streamable HTTP transport says such a server MUST answer
+ * 405 Method Not Allowed. It used to answer 200 with the discovery JSON; clients read the closed
+ * response as a stream that ended and reconnected about once a second (22,000–65,000 requests a day
+ * from one editor in December 2026). Anything else — a browser, curl, a script that probes before
+ * POSTing — still gets the discovery JSON.
+ */
 export function mcpGet(c: Context): Response {
+  if ((c.req.header('accept') ?? '').toLowerCase().includes('text/event-stream')) {
+    return c.json(
+      rpcError(null, -32000, 'Method not allowed: SSE streaming is not offered. POST JSON-RPC 2.0 to this endpoint.'),
+      405,
+      { Allow: 'POST, OPTIONS' },
+    )
+  }
   return c.json({
     name: SERVER_INFO.name,
     transport: 'streamable-http',
