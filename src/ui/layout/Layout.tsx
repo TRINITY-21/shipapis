@@ -6,7 +6,6 @@ import { Logo } from '../components/Logo'
 import { DEFAULT_DESC, FAVICON, PRIMARY_NAV, SITE, THEME_BOOT } from '../lib/constants'
 import { jsonLdStr } from '../lib/format'
 import { navAriaCurrent } from '../lib/nav'
-import { buildApiIndex } from '../lib/palette'
 
 /** GA4 gtag boot — only emitted when GA_MEASUREMENT_ID looks like a real G- id. */
 function gaSnippet(id: string): string {
@@ -292,7 +291,6 @@ export const Layout: FC<{
           ))}
         </div>
       </div>
-      <script id="api-index" type="application/json" dangerouslySetInnerHTML={{ __html: buildApiIndex() }} />
       <script src="/app.js" defer />
       {/* Analytics render on the production host only (see analyticsEnabled) — never on
           localhost or *.workers.dev previews, so dev browsing can't inflate the real numbers. */}

@@ -734,23 +734,46 @@
 
   /* ---------- command palette (⌘K) ---------- */
 
+  /* The search list is one cached file (/data/search-index.json), fetched the first time search is
+     used. It used to be written into every page: 132 KB on each page view, error pages included.
+     paletteData stays null until the list is here. */
   var paletteData = null
+  var paletteLoad = null
+  var paletteFailed = false
   var lastInvoker = null
   var overlay = $('#palette-overlay')
   var pInput = $('#palette-input')
   var pList = $('#palette-list')
   var pSel = 0
 
+  /* Returns the list, or null while it is on its way (the palette is drawn again when it lands).
+     A failed fetch is not retried by itself: the next keystroke or opening tries again. */
   function loadIndex() {
-    if (paletteData) return paletteData
-    var el = $('#api-index')
-    paletteData = el ? JSON.parse(el.textContent) : []
+    if (paletteData || paletteLoad || paletteFailed) return paletteData
+    paletteLoad = fetch('/data/search-index.json')
+      .then(function (r) {
+        if (!r.ok) throw new Error('search list: ' + r.status)
+        return r.json()
+      })
+      .then(function (list) { paletteData = list })
+      .catch(function () { paletteFailed = true })
+      .then(function () {
+        paletteLoad = null
+        if (overlay && overlay.classList.contains('open')) renderPalette()
+      })
     return paletteData
   }
 
   function renderPalette() {
     var query = pInput.value.trim().toLowerCase()
-    var items = loadIndex().filter(function (a) {
+    var all = loadIndex()
+    if (!all) {
+      pList.innerHTML = '<div class="palette-empty"><span class="k">' +
+        (paletteFailed ? 'COULD NOT LOAD THE CATALOG — TYPE TO TRY AGAIN' : 'LOADING THE CATALOG…') + '</span></div>'
+      pInput.setAttribute('aria-activedescendant', '')
+      return
+    }
+    var items = all.filter(function (a) {
       return !query || (a.name + ' ' + a.category).toLowerCase().indexOf(query) !== -1
     }).slice(0, 8)
     pSel = Math.min(pSel, Math.max(0, items.length - 1))
@@ -787,6 +810,7 @@
     overlay.classList.add('open')
     pInput.value = ''
     pSel = 0
+    paletteFailed = false
     renderPalette()
     pInput.focus()
   }
@@ -797,7 +821,14 @@
   }
 
   if (overlay) {
-    pInput.addEventListener('input', function () { pSel = 0; renderPalette() })
+    pInput.addEventListener('input', function () { pSel = 0; paletteFailed = false; renderPalette() })
+    /* Start fetching the list as soon as someone reaches for search, so it is usually there by the
+       time the palette opens. */
+    var warmIndex = function (e) {
+      if (e.target.closest && e.target.closest('[data-palette-open], [data-palette-launch]')) loadIndex()
+    }
+    document.addEventListener('pointerover', warmIndex, { passive: true })
+    document.addEventListener('focusin', warmIndex)
     overlay.addEventListener('mousedown', function (e) {
       if (!e.target.closest('.palette')) closePalette()
     })

@@ -7,6 +7,7 @@ import type { Context, Next } from 'hono'
 import { Hono } from 'hono'
 import { catAllShapeChanges, catApis, catApisInCategory, catBySlug, catDeadApis, isMonitored } from '../data/catalog'
 import { categories, categoryBySlug, type ApiEntry } from '../data/seed'
+import { buildApiIndex } from '../ui/lib/palette'
 import {
     CONTACT,
     LICENSE,
@@ -114,6 +115,12 @@ agentSurfaces.get('/data/health.json', (c) =>
       }),
     ),
   }),
+)
+
+/* The ⌘K palette's search list (public/app.js fetches it on first use). Not part of the documented
+   /data ladder: it is the site's own UI data, shaped for the palette and nothing else. */
+agentSurfaces.get('/data/search-index.json', (c) =>
+  c.body(buildApiIndex(), 200, { 'Content-Type': 'application/json; charset=utf-8' }),
 )
 
 agentSurfaces.get('/data/status.json', (c) => {
