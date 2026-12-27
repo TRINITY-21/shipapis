@@ -452,6 +452,9 @@ Sitemap: ${SITE}/sitemap.xml
   ),
 )
 
+/** How many of a category's best-scored APIs the sitemap pairs with each other (n·(n−1)/2 pages). */
+const COMPARE_TOP = 10
+
 agentSurfaces.get('/sitemap.xml', (c) => {
   const apiLastmod = (a: ApiEntry) => {
     const dates = [a.addedAt, ...(a.diedAt ? [a.diedAt] : []), ...a.shapeChanges.map((s) => s.date)]
@@ -478,13 +481,22 @@ agentSurfaces.get('/sitemap.xml', (c) => {
   ]
   const staticPaths = ['/start', '/agents', '/methodology', '/submit', '/about', '/privacy', '/terms']
 
-  // Compare pages are submitted ONLY when we hold health data for BOTH APIs (and they share a
-  // category — the loop enforces that). Between two unmonitored rows the sheet is a near-empty
-  // template; shipping ~40k of those is the publicapis.io thin-page trap (MASTERPLAN §5.2). The
-  // routes stay reachable for internal "VS" links — they're just kept out of the index until they
-  // carry real signal. Slug-alphabetical matches each page's canonical, so no dup entries.
+  // Compare pages are submitted ONLY for a category's strongest APIs: the COMPARE_TOP best-scored
+  // ones we hold health data for, each against the others (45 pages a category, about 800 in all).
+  //
+  // The rule used to be "both APIs monitored, same category", written when little was monitored.
+  // Once nearly the whole catalog was, that listed 45,357 compare pages — the publicapis.io
+  // thin-page trap this was meant to avoid (MASTERPLAN §5.2) — and robots walking them were three
+  // quarters of all requests and nine in ten of those cut off for CPU on the free plan.
+  // Every other pair stays reachable from the "VS" links on API pages; it is just not submitted.
+  // Dead APIs are never paired. Slug-alphabetical matches each page's canonical, so no dup entries.
   const comparePaths = categories.flatMap((cat) => {
-    const slugs = catApisInCategory(cat.slug).filter(isMonitored).map((a) => a.slug).sort()
+    const slugs = catApisInCategory(cat.slug)
+      .filter((a) => isMonitored(a) && a.status !== 'dead')
+      .sort((a, b) => b.healthScore - a.healthScore || a.slug.localeCompare(b.slug))
+      .slice(0, COMPARE_TOP)
+      .map((a) => a.slug)
+      .sort()
     return slugs.flatMap((a, i) => slugs.slice(i + 1).map((b) => `/compare/${a}/${b}`))
   })
 
