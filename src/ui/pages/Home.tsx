@@ -260,7 +260,7 @@ export const Home: FC = () => {
                     <span class="glyph" aria-hidden="true">🪦</span>
                     <span>
                       <b>{a.name}</b>
-                      <span class="dates">† {a.diedAt}</span>
+                      {a.diedAt && <span class="dates">† {a.diedAt}</span>}
                     </span>
                   </span>
                   <span class="epitaph">{a.epitaph}</span>

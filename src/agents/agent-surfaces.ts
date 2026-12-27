@@ -184,6 +184,9 @@ ${items
   .join('\n')}
 </channel></rss>`
 
+/** Dead APIs whose death has a date. */
+const datedDeaths = () => catDeadApis().filter((a): a is ApiEntry & { diedAt: string } => !!a.diedAt)
+
 agentSurfaces.get('/feed.xml', (c) => {
   const items = [
     ...catApis().map((a) => ({
@@ -192,10 +195,12 @@ agentSurfaces.get('/feed.xml', (c) => {
       date: a.addedAt,
       body: a.description,
     })),
-    ...catDeadApis().map((a) => ({
+    // A death is dated by the bundled data or by the day the checker recorded (catalog.ts). One with
+    // neither cannot be placed in a dated feed, so it is left out rather than given a made-up day.
+    ...datedDeaths().map((a) => ({
       title: `☠ Died: ${a.name}`,
       link: `${SITE}/api/${a.slug}`,
-      date: a.diedAt!,
+      date: a.diedAt,
       body: a.shapeChanges[a.shapeChanges.length - 1]?.summary ?? 'Failed all checks for 30 days.',
     })),
   ].sort((x, y) => y.date.localeCompare(x.date))
@@ -205,10 +210,10 @@ agentSurfaces.get('/feed.xml', (c) => {
 })
 
 agentSurfaces.get('/graveyard.xml', (c) => {
-  const items = catDeadApis().map((a) => ({
+  const items = datedDeaths().map((a) => ({
     title: `☠ ${a.name} — † ${a.diedAt}`,
     link: `${SITE}/api/${a.slug}`,
-    date: a.diedAt!,
+    date: a.diedAt,
     body: `${a.shapeChanges[a.shapeChanges.length - 1]?.summary ?? 'Failed all checks for 30 days.'} Archived with its final known response shape.`,
   }))
   return c.body(rss('shipapis — the API graveyard', 'Free APIs declared dead after ~30 days of failed checks. Uniquely ours.', '/graveyard', items), 200, {
@@ -447,7 +452,7 @@ agentSurfaces.get('/sitemap.xml', (c) => {
   // Real, data-derived lastmod only — uniform fake stamps are apimap's tell. Global freshness = the
   // most recent change anywhere; category freshness = the newest change among its members.
   const latest = apis.map(apiLastmod).sort().at(-1)
-  const deadLatest = catDeadApis().map((a) => a.diedAt!).sort().at(-1)
+  const deadLatest = datedDeaths().map((a) => a.diedAt).sort().at(-1)
   const catLastmod = (slug: string) => catApisInCategory(slug).map(apiLastmod).sort().at(-1)
   const loc = (path: string, lastmod?: string) =>
     `<url><loc>${SITE}${path}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}</url>`

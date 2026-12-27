@@ -258,6 +258,8 @@ interface HealthRow {
   rate_limit_notes: string | null
   commercial_use: 'yes' | 'no' | 'unclear'
   free_tier_notes: string | null
+  /** The day the checker first declared the API dead (YYYY-MM-DD). Absent in snapshots published before it was carried. */
+  tombstoned_at?: string | null
 }
 interface DailyRow {
   slug: string
@@ -284,7 +286,7 @@ const parseSeries = (s: string): { u: number[]; l: number[]; p50: number; p95: n
 export async function readCatalogSnapshot(db: D1Database, now: Date = new Date()): Promise<CatalogSnapshot | null> {
   const health = await db
     .prepare(
-      'select slug, status, health_score, monitored_since, last_checked_at, agent_access, cors_verified, https, rate_limit_notes, commercial_use, free_tier_notes from apis',
+      'select slug, status, health_score, monitored_since, last_checked_at, agent_access, cors_verified, https, rate_limit_notes, commercial_use, free_tier_notes, tombstoned_at from apis',
     )
     .all<HealthRow>()
   const rows = health.results ?? []
@@ -407,6 +409,10 @@ function buildCatalog(snap: CatalogSnapshot, now: Date): Catalog {
       p95,
       lastCheckedMin,
       monitoredSince: h.monitored_since,
+      // An API the checker declared dead has its date in D1 only. Without it the feeds and the
+      // graveyard had nothing to date the death by (/feed.xml sorted on it and answered 500). A
+      // hand-curated date in the bundled data wins.
+      ...(h.status === 'dead' && !seed.diedAt && h.tombstoned_at ? { diedAt: h.tombstoned_at.slice(0, 10) } : {}),
     }
   })
 
