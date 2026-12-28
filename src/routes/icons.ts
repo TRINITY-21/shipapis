@@ -35,7 +35,10 @@ export function registerIcons(app: Hono<{ Bindings: Env }>) {
     const cache = caches.default
     const cacheKey = new Request(`https://icons.shipapis.dev/${CACHE_VER}/${host}?sz=${sz}`)
     const cached = await cache.match(cacheKey)
-    if (cached) return cached
+    // A response read from the cache has read-only headers, and the middleware in app.ts adds headers
+    // to every answer: returned as it was, each cache hit threw "Can't modify immutable headers" and
+    // answered 500. A copy made from it can be changed.
+    if (cached) return new Response(cached.body, cached)
 
     const minBytes = sz >= 64 ? 900 : 32
 

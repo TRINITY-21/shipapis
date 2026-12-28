@@ -52,8 +52,8 @@ export const Home: FC = () => {
           <div class="mast-grid">
             <div class="mast-copy">
               <h1 class="hero-h">
-                the free-api directory<br />
-                <span class="alive">that's actually alive</span><span class="cursor" aria-hidden="true" />
+                <span class="hero-h-line">the free-api directory</span><br />
+                <span class="alive">with a pulse</span><span class="cursor" aria-hidden="true" />
               </h1>
               <p class="hero-lead">
                 Free public APIs — weather, photos, exchange rates and more — with live health checks,
@@ -67,7 +67,7 @@ export const Home: FC = () => {
               </div>
               <span id="sr-count" class="sr-only" aria-live="polite" />
               <nav class="quick" aria-label="Common filters">
-                <a class="facet" href="/browse?facet=monitored">Probed by us</a>
+                <a class="facet" href="/browse">Probed by us</a>
                 <a class="facet" href="/browse?facet=auth-none">No key</a>
                 <a class="facet" href="/browse?facet=auth-apiKey">Free key</a>
                 <a class="facet" href="/browse?facet=cors">Browser OK</a>
@@ -101,7 +101,7 @@ export const Home: FC = () => {
               ))}
               <a class="k signals-more" href="/signals">VIEW ALL SIGNALS<Chev /></a>
               <div class="signals-stats">
-                <a class="ms" href="/browse?facet=monitored" title={`${stats.scheduled} of ${stats.tracked} APIs are on our health-check schedule; ${stats.monitored} have live probe data`}>
+                <a class="ms" href="/browse" title={`${stats.scheduled} of ${stats.tracked} APIs are on our health-check schedule; ${stats.monitored} have live probe data`}>
                   <b class="num">
                     <span data-count={stats.scheduled}>{stats.scheduled}</span>
                     <span class="stat-denom"> / {stats.tracked}</span>
@@ -137,7 +137,7 @@ export const Home: FC = () => {
               <div class="aotd-top">
                 <ApiGlyph api={aotd} displayPx={56} />
                 <div class="aotd-title">
-                  <h3>{aotd.name}</h3>
+                  <h3><a href={`/api/${aotd.slug}`}>{aotd.name}</a></h3>
                   <p>{aotd.tagline}</p>
                 </div>
                 <div class="aotd-score">
@@ -260,7 +260,7 @@ export const Home: FC = () => {
                     <span class="glyph" aria-hidden="true">🪦</span>
                     <span>
                       <b>{a.name}</b>
-                      <span class="dates">† {a.diedAt}</span>
+                      {a.diedAt && <span class="dates">† {a.diedAt}</span>}
                     </span>
                   </span>
                   <span class="epitaph">{a.epitaph}</span>

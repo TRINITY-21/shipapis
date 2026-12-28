@@ -1,10 +1,20 @@
 import type { Child, FC } from 'hono/jsx'
 import { catalogCounts } from '../../data/catalog'
+import { categoryCounts } from '../../data/shapes'
+import { analyticsEnabled, gaMeasurementId } from '../../workers/request-config'
+import { Logo } from '../components/Logo'
 import { DEFAULT_DESC, FAVICON, PRIMARY_NAV, SITE, THEME_BOOT } from '../lib/constants'
 import { jsonLdStr } from '../lib/format'
 import { navAriaCurrent } from '../lib/nav'
-import { buildApiIndex } from '../lib/palette'
-import { Logo } from '../components/Logo'
+
+/** GA4 gtag boot — only emitted when GA_MEASUREMENT_ID looks like a real G- id. */
+function gaSnippet(id: string): string {
+  return `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${id}',{anonymize_ip:true});`
+}
+
+function safeGaId(raw: string | undefined): string | undefined {
+  return raw && /^G-[A-Z0-9]+$/i.test(raw) ? raw : undefined
+}
 
 export const Layout: FC<{
   title: string
@@ -29,8 +39,11 @@ export const Layout: FC<{
   noindex,
   jsonLd,
   children,
-}) => (
-  <html lang="en">
+}) => {
+  const gaId = safeGaId(gaMeasurementId())
+  const analytics = analyticsEnabled() // prod host only — no beacon/GA4 on localhost or previews
+  return (
+    <html lang="en">
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -39,7 +52,10 @@ export const Layout: FC<{
       {noindex ? (
         <meta name="robots" content="noindex, nofollow" />
       ) : (
-        <link rel="canonical" href={`${SITE}${canonical ?? path}`} />
+        <>
+          <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+          <link rel="canonical" href={`${SITE}${canonical ?? path}`} />
+        </>
       )}
       <meta name="theme-color" content="#f6f7f8" media="(prefers-color-scheme: light)" />
       <meta name="theme-color" content="#0b0c0f" media="(prefers-color-scheme: dark)" />
@@ -117,7 +133,7 @@ export const Layout: FC<{
               </svg>
               <span class="gh-star">Star</span>
             </a>
-            <button id="theme-toggle" class="icon-btn" title="Toggle theme" aria-label="Toggle theme" aria-pressed="false">
+            <button id="theme-toggle" class="icon-btn" data-theme-toggle title="Toggle theme" aria-label="Toggle theme" aria-pressed="false">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                 <circle cx="12" cy="12" r="4" />
                 <path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4" />
@@ -125,7 +141,7 @@ export const Layout: FC<{
             </button>
             <a class="btn btn-accent" href="/submit">
               <span class="nav-submit-long">Submit an API</span>
-              <span class="nav-submit-short">Submit an API</span>
+              <span class="nav-submit-short">Submit API</span>
             </a>
             <button id="menu-btn" class="icon-btn" title="Menu" aria-label="Open menu" aria-expanded="false" aria-controls="nav-menu">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -135,11 +151,25 @@ export const Layout: FC<{
           </div>
         </div>
         <div class="nav-menu" id="nav-menu">
+          <button type="button" class="nav-menu-search" data-palette-open aria-label="Search APIs">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            Search APIs
+          </button>
           {PRIMARY_NAV.map(({ href, label, title }) => (
             <a href={href} aria-current={navAriaCurrent(path, href)} title={title}>
               {label}
             </a>
           ))}
+          <button type="button" class="nav-menu-theme" data-theme-toggle aria-label="Toggle theme" aria-pressed="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4" />
+            </svg>
+            Toggle theme
+          </button>
         </div>
       </header>
       <main id="main">{children}</main>
@@ -153,6 +183,8 @@ export const Layout: FC<{
             <p class="footer-pledge comment">we don't sell placement. the data decides.</p>
             <form class="newsletter" id="newsletter">
               <span class="k">The signal · email, occasionally</span>
+              {/* Honeypot — off-screen; a filled value is dropped server-side. */}
+              <input class="hp-field" type="text" name="company" tabindex={-1} autocomplete="off" aria-hidden="true" />
               <div class="nl-row">
                 <input
                   type="email"
@@ -173,8 +205,21 @@ export const Layout: FC<{
             <a href="/state">State report</a>
             <a href="/browse?sort=reliable">Most reliable</a>
             <a href="/signals">Signal log</a>
+            <a href="/changelog">Changelog</a>
             <a href="/graveyard">Graveyard</a>
             <a href="/methodology">Methodology</a>
+          </div>
+          <div class="footer-col">
+            <span class="k">Top categories</span>
+            {categoryCounts()
+              .sort((a, b) => b.apis - a.apis)
+              .slice(0, 7)
+              .map((c) => (
+                <a href={`/c/${c.slug}`}>
+                  {c.name} <span class="footer-cat-n">{c.apis}</span>
+                </a>
+              ))}
+            <a href="/browse" class="footer-cat-all">All APIs →</a>
           </div>
           <div class="footer-col">
             <span class="k">Developers</span>
@@ -196,7 +241,9 @@ export const Layout: FC<{
           <span class="footer-live"><b>●</b>&nbsp; {catalogCounts().monitored} PROBED · {catalogCounts().total} CATALOGUED</span>
           <span>© 2026 shipapis</span>
           <span>data <a href="/terms">CC-BY-4.0</a></span>
-          <span>no tracking scripts, no cookies</span>
+          <span>
+            analytics: GA4 + Cloudflare · <a href="/privacy">privacy</a>
+          </span>
           <a href="mailto:hello@shipapis.dev">hello@shipapis.dev</a>
         </div>
       </footer>
@@ -244,8 +291,22 @@ export const Layout: FC<{
           ))}
         </div>
       </div>
-      <script id="api-index" type="application/json" dangerouslySetInnerHTML={{ __html: buildApiIndex() }} />
       <script src="/app.js" defer />
+      {/* Analytics render on the production host only (see analyticsEnabled) — never on
+          localhost or *.workers.dev previews, so dev browsing can't inflate the real numbers. */}
+      {analytics && (
+        <>
+          {/* Cloudflare Web Analytics — cookieless beacon; token is public by design. */}
+          <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon={'{"token": "efb68a7bc53942bfb1ebb54c11e63714"}'} />
+          {gaId && (
+            <>
+              <script async src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`} />
+              <script dangerouslySetInnerHTML={{ __html: gaSnippet(gaId) }} />
+            </>
+          )}
+        </>
+      )}
     </body>
   </html>
-)
+  )
+}

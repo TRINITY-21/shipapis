@@ -27,8 +27,11 @@ export function registerPages(app: Hono<{ Bindings: Env }>) {
 
   app.get('/browse', (c) => {
     const sort = c.req.query('sort')
-    const facet = c.req.query('facet')
-    if (!sort && !facet) return c.redirect('/browse?facet=monitored', 302)
+    // Probed-only is the default view, served AT /browse rather than redirected to
+    // /browse?facet=monitored — every browse variant canonicalises to /browse, so that target has to
+    // be a 200. Pointing a canonical at a redirect leaves Google with no indexable browse URL.
+    // ?facet=all opts out; a deep-linked ?q= is read client-side and needs nothing from us.
+    const facet = c.req.query('facet') ?? 'monitored'
     return c.html(<BrowsePage sort={sort} facet={facet} />)
   })
 
@@ -57,9 +60,11 @@ export function registerPages(app: Hono<{ Bindings: Env }>) {
   app.get('/state', (c) => c.html(<StatePage />))
   app.get('/start', (c) => c.html(<StartPage />))
   app.get('/agents', (c) => c.html(<DevelopersPage />))
-  app.get('/developers', (c) => c.html(<DevelopersPage />))
+  // /developers is the pre-rename URL — 301 so any old inbound links consolidate onto /agents
+  // instead of leaving a duplicate 200 (the canonical already points here, but a 301 is stronger).
+  app.get('/developers', (c) => c.redirect('/agents', 301))
   app.get('/methodology', (c) => c.html(<MethodologyPage />))
-  app.get('/submit', (c) => c.html(<SubmitPage />))
+  app.get('/submit', (c) => c.html(<SubmitPage siteKey={c.env.TURNSTILE_SITEKEY} />))
   app.get('/about', (c) => c.html(<AboutPage />))
   app.get('/privacy', (c) => c.html(<PrivacyPage />))
   app.get('/terms', (c) => c.html(<TermsPage />))

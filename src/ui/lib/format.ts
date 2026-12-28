@@ -1,5 +1,4 @@
 import type { ApiEntry } from '../../data/seed'
-import { ANCHOR } from './constants'
 
 export const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -15,6 +14,15 @@ export const lastCheckShort = (min: number) => {
   if (min < 60) return `${min}m`
   if (min < 1440) return `${Math.round(min / 60)}h`
   return `${Math.round(min / 1440)}d`
+}
+
+/** Relative "checked … ago" phrase — collapses to h/d past the first hour so it never reads
+ *  "2650 min ago". Mirrors lastCheckShort's thresholds but keeps a readable sentence. */
+export const checkedAgo = (min: number) => {
+  if (min < 1) return 'just now'
+  if (min < 60) return `${Math.round(min)} min ago`
+  if (min < 1440) return `${Math.round(min / 60)}h ago`
+  return `${Math.round(min / 1440)}d ago`
 }
 
 /** Minimal JSON syntax highlighting → trusted HTML string (input is our own seed data). */
@@ -34,9 +42,35 @@ export function hlJson(value: unknown): string {
   )
 }
 
+/** UTC midnight of the current day. The newest uptime bar (index 89) is "today", matching the
+ *  data axis in loadCatalog, which builds uptime90 against real `now`. */
+const todayAnchor = () => {
+  const n = new Date()
+  return Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate())
+}
+
+/* The day under an uptime bar ("Dec 27"). The home and browse pages draw 90 bars for every API —
+   about 95,000 bars a page — and formatting each one's date from scratch (toLocaleDateString builds
+   a formatter on every call) was three quarters of those pages' CPU, about a second a page. There
+   are only 90 different days, so each label is made once per UTC day and reused. A cache of derived
+   text keyed by the calendar day, not request state, so keeping it at module level is safe. */
+let dayFormat: Intl.DateTimeFormat | undefined
+let labelsFor = NaN
+let labels = new Map<number, string>()
+
 export function dayLabel(idx: number): string {
-  const d = new Date(ANCHOR - (89 - idx) * 86400000)
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const anchor = todayAnchor()
+  if (anchor !== labelsFor) {
+    labelsFor = anchor
+    labels = new Map()
+  }
+  let label = labels.get(idx)
+  if (label === undefined) {
+    dayFormat ??= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+    label = dayFormat.format(new Date(anchor - (89 - idx) * 86400000))
+    labels.set(idx, label)
+  }
+  return label
 }
 
 export const fmtAdded = (iso: string) =>
@@ -46,9 +80,9 @@ export const fmtAdded = (iso: string) =>
 
 export const todayLabel = () => fmtAdded(new Date().toISOString().slice(0, 10))
 
-/** Days since an API was added, against the same fixed dev anchor the charts use. */
+/** Whole days since an API was added, measured in UTC against the current day (same anchor the charts use). */
 export const daysSinceAdded = (api: ApiEntry) =>
-  Math.floor((ANCHOR - Date.parse(`${api.addedAt}T00:00:00Z`)) / 86400000)
+  Math.floor((todayAnchor() - Date.parse(`${api.addedAt}T00:00:00Z`)) / 86400000)
 
 /** CSS class for chip booleans / yes-no-unknown fields. */
 export const chipTone = (v: boolean | string, good: string[] = ['yes', 'true']) => {

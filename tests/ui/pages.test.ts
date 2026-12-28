@@ -94,11 +94,69 @@ describe('detail page specifics', () => {
   })
 })
 
+describe('analytics tags', () => {
+  it('ships the Cloudflare Web Analytics beacon on the production host', async () => {
+    const { text } = await getText('/') // helper requests https://shipapis.dev
+    expect(text).toContain('static.cloudflareinsights.com/beacon.min.js')
+    expect(text).toContain('efb68a7bc53942bfb1ebb54c11e63714')
+  })
+
+  it('emits NO analytics (beacon or GA4) on non-production hosts, even with GA configured', async () => {
+    const { text } = await getText('http://localhost:8787/', undefined, {
+      DB: undefined,
+      GA_MEASUREMENT_ID: 'G-TESTMEASURE1',
+    })
+    expect(text).not.toContain('static.cloudflareinsights.com/beacon.min.js')
+    expect(text).not.toContain('efb68a7bc53942bfb1ebb54c11e63714')
+    expect(text).not.toContain('googletagmanager.com/gtag/js')
+    expect(text).not.toContain('gtag(')
+  })
+
+  it('suppresses analytics on the production host when LOCAL_DEV is set (wrangler dev)', async () => {
+    // `wrangler dev` rewrites the request host to the custom domain, so LOCAL_DEV is the only signal.
+    const { text } = await getText('/', undefined, {
+      DB: undefined,
+      GA_MEASUREMENT_ID: 'G-TESTMEASURE1',
+      LOCAL_DEV: '1',
+    })
+    expect(text).not.toContain('static.cloudflareinsights.com/beacon.min.js')
+    expect(text).not.toContain('googletagmanager.com/gtag/js')
+    expect(text).not.toContain('gtag(')
+  })
+
+  it('omits GA4 when GA_MEASUREMENT_ID is unset (test env)', async () => {
+    const { text } = await getText('/')
+    expect(text).not.toContain('googletagmanager.com/gtag/js')
+    expect(text).not.toContain('gtag(')
+  })
+
+  it('emits GA4 gtag when GA_MEASUREMENT_ID is a valid G- id', async () => {
+    const { text } = await getText('/', undefined, { DB: undefined, GA_MEASUREMENT_ID: 'G-TESTMEASURE1' })
+    expect(text).toContain('googletagmanager.com/gtag/js?id=G-TESTMEASURE1')
+    expect(text).toContain("gtag('config','G-TESTMEASURE1'")
+    // CF beacon still present alongside GA4
+    expect(text).toContain('static.cloudflareinsights.com/beacon.min.js')
+  })
+
+  it('discloses both analytics tools on /privacy', async () => {
+    const { text } = await getText('/privacy')
+    expect(text).toContain('Cloudflare Web Analytics')
+    expect(text).toContain('Google Analytics 4')
+  })
+})
+
 describe('routing & error pages', () => {
-  it('redirects /browse without params to the default facet', async () => {
-    const res = await req('/browse')
-    expect(res.status).toBe(302)
-    expect(res.headers.get('location')).toContain('facet=monitored')
+  it('serves the default probed view AT /browse — the canonical target must be a 200, not a redirect', async () => {
+    const { res, text } = await getText('/browse')
+    expect(res.status).toBe(200)
+    expect(text).toContain('APIs probed by us.')
+    expect(text).toContain('<link rel="canonical" href="https://shipapis.dev/browse"')
+  })
+
+  it('opts out of the default facet with ?facet=all', async () => {
+    const { res, text } = await getText('/browse?facet=all')
+    expect(res.status).toBe(200)
+    expect(text).toContain('Browse the catalog.')
   })
 
   it('404s an unknown category, api and arbitrary path with the NotFound page', async () => {
@@ -109,8 +167,21 @@ describe('routing & error pages', () => {
     }
   })
 
-  it('serves /developers as an alias of /agents', async () => {
+  it('301-redirects the pre-rename /developers onto /agents', async () => {
     const res = await req('/developers')
+    expect(res.status).toBe(301)
+    expect(res.headers.get('location')).toBe('/agents')
+  })
+
+  it('serves a deep-linked ?q= directly (SearchAction target) — app.js reads it from location.search', async () => {
+    const { res, text } = await getText('/browse?q=weather')
     expect(res.status).toBe(200)
+    expect(text).toContain('APIs probed by us.')
+  })
+
+  it('redirects a not-yet-rendered OG card to the site card instead of 404ing', async () => {
+    const res = await req('/og/api-does-not-exist.png')
+    expect(res.status).toBe(302)
+    expect(res.headers.get('location')).toBe('/og/home.png')
   })
 })

@@ -42,7 +42,7 @@ export const GraveyardPage: FC = () => {
               <span class="k">Deaths on record</span>
             </span>
             <span class="ms">
-              <b class="num">{dead.map((a) => a.diedAt!).sort().at(-1) ?? '—'}</b>
+              <b class="num">{dead.flatMap((a) => (a.diedAt ? [a.diedAt] : [])).sort().at(-1) ?? '—'}</b>
               <span class="k">Last death</span>
             </span>
           </div>
@@ -56,7 +56,7 @@ export const GraveyardPage: FC = () => {
                 <span class="glyph" aria-hidden="true">🪦</span>
                 <span>
                   <b>{a.name}</b>
-                  <span class="dates">listed {a.addedAt} · † {a.diedAt}</span>
+                  <span class="dates">listed {a.addedAt}{a.diedAt ? ` · † ${a.diedAt}` : ''}</span>
                 </span>
               </span>
               <span class="epitaph">{a.epitaph}</span>

@@ -18,10 +18,11 @@ describe('catalog counts (seed scope)', () => {
     expect(c.routesDocumented).toBeGreaterThan(0)
   })
 
-  it('exposes global stats', () => {
+  it('exposes global stats with honest check cadence (~2/day)', async () => {
     const s = catGlobalStats()
     expect(s.tracked).toBe(seedApis.length)
     expect(s.medianLatency).toBeGreaterThanOrEqual(0)
+    expect(s.checks24h).toBe(s.scheduled * 2)
   })
 })
 
@@ -32,10 +33,12 @@ describe('isMonitored / isOnProbeSchedule', () => {
     expect(isMonitored(api)).toBe(true)
   })
 
-  it('treats an unmonitored import as scheduled but not yet monitored', () => {
-    const api = makeApi({ status: 'unmonitored', auth: 'apiKey', sampleEndpoint: '/d?api_key=YOUR_API_KEY' })
-    expect(isOnProbeSchedule(api)).toBe(true)
-    expect(isMonitored(api)).toBe(false)
+  it('treats a first-probed row as monitored even while status is still unmonitored', () => {
+    const api = makeApi({ status: 'unmonitored', monitoredSince: '2026-07-08', auth: 'none' })
+    // makeApi goes through build() which forces monitoredSince null — overlay the field.
+    const probed = { ...api, monitoredSince: '2026-07-08T11:00:00.000Z', status: 'unmonitored' as const }
+    expect(isOnProbeSchedule(probed)).toBe(true)
+    expect(isMonitored(probed)).toBe(true)
   })
 
   it('treats a listed-only record as neither scheduled nor monitored', () => {
@@ -57,6 +60,9 @@ interface MockRows {
   health?: unknown[]
   series?: unknown[]
   daily?: unknown[]
+  /** Rows with origin='submission' — APIs approved in the admin console, which live only in D1. */
+  native?: unknown[]
+  nativeEndpoints?: unknown[]
 }
 
 function mockD1(rows: MockRows): D1Database {
@@ -64,6 +70,11 @@ function mockD1(rows: MockRows): D1Database {
     const stmt = {
       bind: () => stmt,
       all: async () => {
+        // Order matters: the origin='submission' queries also say "from apis", so they must be
+        // matched before the broad health query.
+        if (sql.includes("origin = 'submission'")) {
+          return { results: (sql.includes('from endpoints') ? rows.nativeEndpoints : rows.native) ?? [] }
+        }
         if (sql.includes('health_series')) return { results: rows.series ?? [] }
         if (sql.includes('from apis')) return { results: rows.health ?? [] }
         if (sql.includes('checks_daily')) return { results: rows.daily ?? [] }

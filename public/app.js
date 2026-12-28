@@ -15,10 +15,31 @@
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   }
 
-  /* client-side JSON highlighter — mirrors the SSR one */
-  function hlJson(value) {
-    var json = escHtml(JSON.stringify(value, null, 2))
-    return json.replace(
+  /* GA4 custom events — no-op when gtag isn't loaded (local / GA_MEASUREMENT_ID unset).
+     Fire only conversion signals: submit · try console · copy. Never send emails or free text. */
+  function track(name, params) {
+    if (typeof window.gtag !== 'function') return
+    try { window.gtag('event', name, params || {}) } catch (err) { /* analytics must never break UX */ }
+  }
+
+  function pageApiSlug() {
+    var m = location.pathname.match(/^\/api\/([^/]+)/)
+    return m ? m[1] : undefined
+  }
+
+  function copyKind(el) {
+    var explicit = el.getAttribute('data-track')
+    if (explicit) return explicit
+    if (el.classList.contains('copy-md')) return 'badge_markdown'
+    if (el.classList.contains('copyable')) return 'base_url'
+    if (el.classList.contains('ep-copy')) return 'endpoint_url'
+    return 'snippet'
+  }
+
+  /* client-side JSON highlighter — mirrors the SSR one. hlJsonStr takes an already-stringified
+     JSON string (so we can highlight a trimmed slice); hlJson stringifies a value first. */
+  function hlJsonStr(jsonStr) {
+    return escHtml(jsonStr).replace(
       /("(?:\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
       function (m) {
         var cls = 'j-num'
@@ -27,6 +48,34 @@
         return '<span class="' + cls + '">' + m + '</span>'
       }
     )
+  }
+  function hlJson(value) {
+    return hlJsonStr(JSON.stringify(value, null, 2))
+  }
+
+  /* Render a live-probe response body. Parse the WHOLE response first, then pretty-print and
+     highlight it — trimming the FORMATTED output by whole lines so we never cut a token or fall
+     back to a raw single-line blob. Non-JSON bodies (HTML, plain text) show trimmed raw text. */
+  function renderJsonBody(bodyEl, text, maxChars) {
+    var value, isJson = true
+    try { value = JSON.parse(text) } catch (e) { isJson = false }
+    if (isJson) {
+      var pretty = JSON.stringify(value, null, 2)
+      if (pretty.length <= maxChars) { bodyEl.innerHTML = hlJsonStr(pretty); return }
+      var lines = pretty.split('\n'), keep = [], used = 0
+      for (var i = 0; i < lines.length && used + lines[i].length + 1 <= maxChars; i++) {
+        keep.push(lines[i]); used += lines[i].length + 1
+      }
+      bodyEl.innerHTML = hlJsonStr(keep.join('\n')) +
+        '\n<span class="j-punc">… truncated · showing ' + keep.length + ' of ' +
+        lines.length.toLocaleString() + ' lines (' + text.length.toLocaleString() + ' chars total)</span>'
+    } else {
+      var shown = text.length > maxChars ? text.slice(0, maxChars) : text
+      bodyEl.textContent = shown
+      if (text.length > maxChars) {
+        bodyEl.innerHTML += '\n<span class="j-punc">… truncated (' + text.length.toLocaleString() + ' chars total)</span>'
+      }
+    }
   }
 
   /* ---------- delegated clicks: copy · tabs · theme · menu ---------- */
@@ -52,11 +101,16 @@
 
     t = e.target.closest('[data-copy]')
     if (t) {
-      navigator.clipboard.writeText(t.getAttribute('data-copy')).then(function () {
+      var copyPayload = t.getAttribute('data-copy')
+      navigator.clipboard.writeText(copyPayload).then(function () {
         var old = t.textContent
         t.classList.add('did')
         t.textContent = 'COPIED'
         setTimeout(function () { t.classList.remove('did'); t.textContent = old }, 1400)
+        var params = { kind: copyKind(t), length: copyPayload ? copyPayload.length : 0 }
+        var slug = pageApiSlug()
+        if (slug) params.api_slug = slug
+        track('copy', params)
       })
       return
     }
@@ -64,12 +118,14 @@
     t = e.target.closest('[role="tab"]')
     if (t) { activateTab(t); return }
 
-    t = e.target.closest('#theme-toggle')
+    t = e.target.closest('[data-theme-toggle]')
     if (t) {
       var toLight = document.documentElement.getAttribute('data-theme') !== 'light'
       if (toLight) document.documentElement.setAttribute('data-theme', 'light')
       else document.documentElement.removeAttribute('data-theme')
-      t.setAttribute('aria-pressed', String(toLight))
+      // Keep every theme toggle in sync (top bar + the one in the mobile menu).
+      var toggles = document.querySelectorAll('[data-theme-toggle]')
+      for (var ti = 0; ti < toggles.length; ti++) toggles[ti].setAttribute('aria-pressed', String(toLight))
       try { localStorage.setItem('shipapis-theme', toLight ? 'light' : '') } catch (err) {}
       return
     }
@@ -439,24 +495,29 @@
               '<span class="k ' + cls + '">HTTP ' + res.status + '</span>' +
               '<span class="k">' + ms + ' MS</span>' +
               '<span class="k muted">FETCHED FROM YOUR BROWSER · JUST NOW</span>'
-            var shown = text.length > 4000 ? text.slice(0, 4000) : text
-            try {
-              bodyEl.innerHTML = hlJson(JSON.parse(shown))
-            } catch (err) {
-              bodyEl.textContent = shown
-            }
-            if (text.length > 4000) {
-              bodyEl.innerHTML += '\n<span class="j-punc">… truncated (' + text.length.toLocaleString() + ' chars total)</span>'
-            }
+            renderJsonBody(bodyEl, text, 8000)
+            track('try_console', {
+              api_slug: pageApiSlug(),
+              ok: res.ok,
+              status: res.status,
+              latency_ms: ms,
+            })
           })
         })
         .catch(function (err) {
           clearTimeout(timer)
-          var why = err.name === 'AbortError'
+          var timedOut = err.name === 'AbortError'
+          var why = timedOut
             ? 'TIMEOUT AFTER 8S'
             : 'BLOCKED — LIKELY CORS OR NETWORK. THE CURL SNIPPET WILL STILL WORK.'
           statusEl.innerHTML = '<span class="k bad">FAILED</span><span class="k muted">' + why + '</span>'
           bodyEl.textContent = String(err)
+          track('try_console', {
+            api_slug: pageApiSlug(),
+            ok: false,
+            error: timedOut ? 'timeout' : 'cors_or_network',
+            latency_ms: Math.round(performance.now() - t0),
+          })
         })
         .finally(function () {
           bodyEl.classList.remove('skeleton')
@@ -466,18 +527,76 @@
     })
   })
 
-  /* ---------- submit page: live validation probe ---------- */
+  /* ---------- submit page: live browser probe, then POST to the queue ---------- */
 
   var sform = $('#submit-form')
   if (sform) {
     var probeGen = 0
     var probeCtl = null
+    var resultEl = $('#submit-result')
+    var hasWidget = !!$('.cf-turnstile', sform)
+
+    function turnstileToken() {
+      var el = sform.querySelector('[name="cf-turnstile-response"]')
+      return el ? el.value : ''
+    }
+    function resetTurnstile() {
+      if (window.turnstile) { try { window.turnstile.reset() } catch (e) {} }
+    }
+    function showResult(kind, html) {
+      if (!resultEl) return
+      resultEl.hidden = false
+      resultEl.className = 'submit-result mt-16 ' + kind
+      resultEl.innerHTML = html
+      resultEl.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'nearest' })
+    }
+
+    function sendSubmission(data, goBtn) {
+      showResult('pending', '<span class="k">SUBMITTING…</span>')
+      fetch('/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      })
+        .then(function (res) { return res.json().then(function (b) { return { ok: res.ok, b: b } }, function () { return { ok: res.ok, b: {} } }) })
+        .then(function (r) {
+          if (goBtn) goBtn.disabled = false
+          if (r.ok && r.b && r.b.ok) {
+            showResult('ok', '<span class="k ok">✓ SUBMITTED</span> ' + escHtml(r.b.message || 'In the review queue — re-verified before it lists.'))
+            sform.reset()
+            track('api_submit', {
+              ok: true,
+              auth: data.auth || 'none',
+              category: data.category || undefined,
+              browser_probe: data.browser_probe ? (data.browser_probe.indexOf('passed') === 0 ? 'passed' : 'failed') : undefined,
+            })
+          } else {
+            showResult('bad', '<span class="k bad">✕ NOT SUBMITTED</span> ' + escHtml((r.b && r.b.error) || 'Something went wrong.') +
+              ' <span class="k muted">— or email <a href="mailto:hello@shipapis.dev">hello@shipapis.dev</a></span>')
+            track('api_submit', { ok: false })
+          }
+          resetTurnstile()
+        })
+        .catch(function () {
+          if (goBtn) goBtn.disabled = false
+          showResult('bad', '<span class="k bad">✕ NETWORK ERROR</span> <span class="k muted">please retry, or email <a href="mailto:hello@shipapis.dev">hello@shipapis.dev</a></span>')
+          track('api_submit', { ok: false, error: 'network' })
+          resetTurnstile()
+        })
+    }
+
     sform.addEventListener('submit', function (e) {
       e.preventDefault()
-      if (probeCtl) probeCtl.abort() /* a resubmit supersedes any in-flight probe */
-      var gen = ++probeGen
       var data = {}
       new FormData(sform).forEach(function (v, k) { data[k] = String(v).trim() })
+
+      if (hasWidget && !turnstileToken()) {
+        showResult('bad', '<span class="k bad">✕</span> <span class="k muted">complete the challenge above, then submit again</span>')
+        return
+      }
+
+      if (probeCtl) probeCtl.abort() /* a resubmit supersedes any in-flight probe */
+      var gen = ++probeGen
       var out = $('.try-out', sform)
       var statusEl = $('.try-status', out)
       var bodyEl = $('.try-body', out)
@@ -495,27 +614,18 @@
       var timer = setTimeout(function () { ctl.abort() }, 8000)
       var t0 = performance.now()
 
-      function probeDone(label, ok, body) {
+      /* Show the browser-probe result, then POST the submission (probe outcome attached — a CORS
+         block never blocks the submission; our checker verifies server-side before listing). */
+      function afterProbe(label, ok, body) {
         if (gen !== probeGen) return /* superseded by a newer probe */
-        if (goBtn) goBtn.disabled = false
         bodyEl.classList.remove('skeleton')
         statusEl.innerHTML =
           '<span class="k ' + (ok ? 'ok' : 'bad') + '">' + label + '</span>' +
           (ok ? '' : '<span class="k muted">A CORS BLOCK HERE DOESN\'T DISQUALIFY IT — WE VERIFY BEFORE LISTING</span>')
-        var shown = body.length > 2000 ? body.slice(0, 2000) : body
-        try { bodyEl.innerHTML = hlJson(JSON.parse(shown)) } catch (err) { bodyEl.textContent = shown }
+        renderJsonBody(bodyEl, body, 3000)
         data.browser_probe = (ok ? 'passed · ' : 'failed · ') + label.toLowerCase()
-        var json = JSON.stringify(data, null, 2)
-        var next = $('#submit-next')
-        $('#submission-json').textContent = json
-        $('#submission-copy').setAttribute('data-copy', json)
-        $('#submit-mail').setAttribute(
-          'href',
-          'mailto:hello@shipapis.dev?subject=' + encodeURIComponent('API submission: ' + data.name) +
-            '&body=' + encodeURIComponent(json)
-        )
-        next.hidden = false
-        next.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'nearest' })
+        data['cf-turnstile-response'] = turnstileToken()
+        sendSubmission(data, goBtn)
       }
 
       fetch(url, { signal: ctl.signal })
@@ -523,33 +633,79 @@
           return res.text().then(function (text) {
             clearTimeout(timer)
             var ms = Math.round(performance.now() - t0)
-            probeDone('HTTP ' + res.status + ' · ' + ms + ' MS', res.ok, text)
+            afterProbe('HTTP ' + res.status + ' · ' + ms + ' MS', res.ok, text)
           })
         })
         .catch(function (err) {
           clearTimeout(timer)
           if (gen === probeGen) {
-            probeDone(err.name === 'AbortError' ? 'TIMEOUT AFTER 8S' : 'BLOCKED — CORS OR NETWORK', false, String(err))
+            afterProbe(err.name === 'AbortError' ? 'TIMEOUT AFTER 8S' : 'BLOCKED — CORS OR NETWORK', false, String(err))
           }
         })
     })
   }
 
-  /* ---------- newsletter — mailto until the subscribe endpoint lands ---------- */
+  /* ---------- newsletter — subscribe capture (POST /subscribe → D1) ---------- */
 
   $$('form.newsletter').forEach(function (form) {
+    // Feedback target: the section's .k label when there is one (footer), else a message line we
+    // inject (the homepage "signal" band has its heading outside the form). Input row we swap on
+    // success is either .nl-row (footer) or .signal-field (homepage band).
+    var label = $('.k', form)
+    var labelText = label ? label.textContent : ''
+    var restore = null
+    function say(kind, msg) {
+      if (label) {
+        label.textContent = msg
+        if (restore) clearTimeout(restore)
+        restore = setTimeout(function () { label.textContent = labelText }, 4000)
+        return
+      }
+      var m = $('.nl-msg', form)
+      if (!m) { m = document.createElement('p'); m.setAttribute('role', 'status'); form.appendChild(m) }
+      m.className = 'nl-msg ' + kind
+      m.textContent = msg
+    }
+    function confirmOnList() {
+      if (restore) clearTimeout(restore)
+      if (label) label.textContent = labelText
+      var msgEl = $('.nl-msg', form); if (msgEl) msgEl.remove()
+      var row = $('.nl-row', form) || $('.signal-field', form)
+      if (!row) return
+      var done = document.createElement('div')
+      done.className = 'nl-done'
+      done.setAttribute('role', 'status')
+      done.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span>You\'re on the list — check your inbox</span>'
+      row.replaceWith(done)
+    }
     form.addEventListener('submit', function (e) {
       e.preventDefault()
       var email = form.email.value.trim()
       if (!email) return
-      location.href = 'mailto:hello@shipapis.dev?subject=' + encodeURIComponent('subscribe · the signal') +
-        '&body=' + encodeURIComponent('Add me to the list: ' + email)
       var btn = $('button[type="submit"]', form)
-      if (btn) {
-        var old = btn.textContent
-        btn.innerHTML = 'CHECK YOUR MAIL APP <svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>'
-        setTimeout(function () { btn.textContent = old }, 3500)
-      }
+      if (btn) btn.disabled = true
+      say('', 'Subscribing…')
+      fetch('/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email, company: form.company ? form.company.value.trim() : '', source: form.id || 'newsletter' }),
+      })
+        .then(function (res) { return res.json().then(function (b) { return { ok: res.ok, b: b } }, function () { return { ok: res.ok, b: {} } }) })
+        .then(function (r) {
+          if (r.ok && r.b && r.b.ok) {
+            confirmOnList() // persistent "on the list" state replaces the input for both forms
+            track('newsletter_subscribe', { ok: true, source: form.id || 'newsletter' })
+            return
+          }
+          if (btn) btn.disabled = false
+          say('bad', (r.b && r.b.error) || 'Hmm — please try again.')
+          track('newsletter_subscribe', { ok: false })
+        })
+        .catch(function () {
+          if (btn) btn.disabled = false
+          say('bad', 'Network error — please try again.')
+          track('newsletter_subscribe', { ok: false, error: 'network' })
+        })
     })
   })
 
@@ -578,23 +734,46 @@
 
   /* ---------- command palette (⌘K) ---------- */
 
+  /* The search list is one cached file (/data/search-index.json), fetched the first time search is
+     used. It used to be written into every page: 132 KB on each page view, error pages included.
+     paletteData stays null until the list is here. */
   var paletteData = null
+  var paletteLoad = null
+  var paletteFailed = false
   var lastInvoker = null
   var overlay = $('#palette-overlay')
   var pInput = $('#palette-input')
   var pList = $('#palette-list')
   var pSel = 0
 
+  /* Returns the list, or null while it is on its way (the palette is drawn again when it lands).
+     A failed fetch is not retried by itself: the next keystroke or opening tries again. */
   function loadIndex() {
-    if (paletteData) return paletteData
-    var el = $('#api-index')
-    paletteData = el ? JSON.parse(el.textContent) : []
+    if (paletteData || paletteLoad || paletteFailed) return paletteData
+    paletteLoad = fetch('/data/search-index.json')
+      .then(function (r) {
+        if (!r.ok) throw new Error('search list: ' + r.status)
+        return r.json()
+      })
+      .then(function (list) { paletteData = list })
+      .catch(function () { paletteFailed = true })
+      .then(function () {
+        paletteLoad = null
+        if (overlay && overlay.classList.contains('open')) renderPalette()
+      })
     return paletteData
   }
 
   function renderPalette() {
     var query = pInput.value.trim().toLowerCase()
-    var items = loadIndex().filter(function (a) {
+    var all = loadIndex()
+    if (!all) {
+      pList.innerHTML = '<div class="palette-empty"><span class="k">' +
+        (paletteFailed ? 'COULD NOT LOAD THE CATALOG — TYPE TO TRY AGAIN' : 'LOADING THE CATALOG…') + '</span></div>'
+      pInput.setAttribute('aria-activedescendant', '')
+      return
+    }
+    var items = all.filter(function (a) {
       return !query || (a.name + ' ' + a.category).toLowerCase().indexOf(query) !== -1
     }).slice(0, 8)
     pSel = Math.min(pSel, Math.max(0, items.length - 1))
@@ -603,9 +782,10 @@
       return
     }
     pList.innerHTML = items.map(function (a, i) {
-      var icon = a.iconHost
-        ? '<img class="glyph-img" src="/icons/' + encodeURIComponent(a.iconHost) + '?sz=32&v=3" alt="" width="22" height="22" loading="lazy" decoding="async" onerror="this.closest(\'[data-api-glyph]\')?.classList.add(\'glyph-miss\')" />'
-        : ''
+      var fb = a.emoji ? '<span class="glyph-fb">' + a.emoji + '</span>' : ''
+      var icon = fb + (a.iconHost
+        ? '<img class="glyph-img" src="/icons/' + encodeURIComponent(a.iconHost) + '?sz=32&v=3" alt="" width="22" height="22" loading="lazy" decoding="async" onload="this.closest(\'[data-api-glyph]\')?.classList.add(\'glyph-ok\')" onerror="this.closest(\'[data-api-glyph]\')?.classList.add(\'glyph-miss\')" />'
+        : '')
       return (
         '<a class="palette-item' + (i === pSel ? ' sel' : '') + '" role="option" id="pal-opt-' + i + '" aria-selected="' + (i === pSel) + '" href="/api/' + a.slug + '">' +
         '<span class="glyph" data-api-glyph aria-hidden="true">' + icon + '</span>' +
@@ -619,10 +799,18 @@
 
   function openPalette(invoker) {
     if (!overlay) return
+    // Close the mobile hamburger menu if the palette was opened from inside it (the in-menu search).
+    var nm = $('#nav-menu')
+    if (nm && nm.classList.contains('open')) {
+      nm.classList.remove('open')
+      var mb = $('#menu-btn')
+      if (mb) mb.setAttribute('aria-expanded', 'false')
+    }
     lastInvoker = invoker || document.activeElement
     overlay.classList.add('open')
     pInput.value = ''
     pSel = 0
+    paletteFailed = false
     renderPalette()
     pInput.focus()
   }
@@ -633,7 +821,14 @@
   }
 
   if (overlay) {
-    pInput.addEventListener('input', function () { pSel = 0; renderPalette() })
+    pInput.addEventListener('input', function () { pSel = 0; paletteFailed = false; renderPalette() })
+    /* Start fetching the list as soon as someone reaches for search, so it is usually there by the
+       time the palette opens. */
+    var warmIndex = function (e) {
+      if (e.target.closest && e.target.closest('[data-palette-open], [data-palette-launch]')) loadIndex()
+    }
+    document.addEventListener('pointerover', warmIndex, { passive: true })
+    document.addEventListener('focusin', warmIndex)
     overlay.addEventListener('mousedown', function (e) {
       if (!e.target.closest('.palette')) closePalette()
     })
